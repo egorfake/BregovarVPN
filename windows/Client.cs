@@ -17,7 +17,7 @@ partial class Settings { public bool Light {get;set;}
  if(!Full && sites.Length>0)rules.Add(new{domain_suffix=sites,outbound="vpn"});
  return JsonSerializer.Serialize(new{
  dns=new{servers=new[]{new{type="local",tag="local"}},reverse_mapping=true},
- inbounds=new[]{new{type="tun",address=new[]{"172.29.111.1/30","fdfe:1234:abcd::1/126"},auto_route=true,strict_route=true}},
+ inbounds=new[]{new{type="tun",interface_name="BregovarVPN",address=new[]{"172.29.111.1/30","fdfe:1234:abcd::1/126"},auto_route=true,strict_route=true}},
  outbounds=new object[]{vpn,new{type="direct",tag="direct"}},
  route=new{rules,auto_detect_interface=true,find_process=true,final=Full?"vpn":"direct"}});
  }

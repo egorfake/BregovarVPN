@@ -64,6 +64,17 @@ public partial class Client:Window{
  w.core=dummy;
  await w.MonitorCore(dummy,true);
  if(w.core!=null || !w.status.Text.Contains("17")) throw new Exception("Exit handling failed");
+ var testName=@"Local\BregovarVPN.Test."+Guid.NewGuid();
+ using(var first=ReserveAdapter(testName)){
+ bool blocked=false;
+ try{using var other=ReserveAdapter(testName);}catch(InvalidOperationException){blocked=true;}
+ if(!blocked)throw new Exception("Second client not blocked");
+ }
+ using(var next=ReserveAdapter(testName)){}
+ using(var reader=new StreamReader(new MemoryStream(System.Text.Encoding.UTF8.GetBytes("FATAL set ipv4 address: already exists private.example\\nERROR timeout".Replace("\\n","\n"))))){
+ var reason=await ReadReason(reader,()=>{});
+ if(!reason.Contains("[set ipv4 address]")||reason.Contains("private.example"))throw new Exception("Diagnostic classification failed");
+ }
  int retries=0;
  if(!CanRetry(1,10000,"timeout")||CanRetry(2,10000,"timeout")||CanRetry(1,40000,"timeout")||CanRetry(1,100,"Недостаточно прав"))throw new Exception("Retry policy failed");
  await w.RetryOnce(()=>retries++,10);
@@ -174,16 +185,37 @@ public partial class Client:Window{
  File.AppendAllText(path,$"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}\n");
  }catch(IOException){}catch(UnauthorizedAccessException){}
  }
+ System.Threading.Mutex connectionGuard;
+ static System.Threading.Mutex ReserveAdapter(string name){
+    var guard=new System.Threading.Mutex(false,name,out bool fresh);
+    if(fresh)return guard;
+    guard.Dispose();
+    throw new InvalidOperationException("Подключение уже запущено в другом окне BregovarVPN. Проверьте значок в трее.");
+ }
+ static string FailureStage(string line){
+    foreach(var stage in new[]{"open existing adapter","create adapter","set ipv4 address","set ipv6 address","set ipv4 dns","set ipv6 dns","set ipv4 options","set ipv6 options","configure tun","create tun","start tun","add route","set routes","listen tcp","listen udp","wintun","inbound/tun"})
+        if(line.Contains(stage))return stage;
+    return "unknown";
+ }
  static async Task<string> ReadReason(StreamReader reader,Action ready){
- string reason="Причина не указана";
+ string reason="Причина не указана";int priority=0;
  try{
  while(await reader.ReadLineAsync().ConfigureAwait(false) is string line){
  var l=line.ToLowerInvariant();
  if(l.Contains("sing-box started"))ready();
  if(!l.Contains("fatal")&&!l.Contains("error")&&!l.Contains("panic"))continue;
+ int level=l.Contains("fatal")||l.Contains("panic")?2:1;
+ if(level<priority)continue;
+ priority=level;
+ string stage=FailureStage(l);
  reason=l switch{
  _ when l.Contains("access is denied")||l.Contains("permission denied")=>"Недостаточно прав",
- _ when l.Contains("already exists")||l.Contains("already in use")=>"Конфликт адаптера или порта",
+ _ when l.Contains("already exists")||l.Contains("already in use")||l.Contains("уже существует")=>stage switch{
+    "listen tcp" or "listen udp"=>"Порт уже занят",
+    "set ipv4 address" or "set ipv6 address"=>"Адрес адаптера уже используется",
+    "add route" or "set routes"=>"Маршрут уже существует",
+    "unknown"=>"Объект уже существует или занят",
+    _=>"Конфликт настройки TUN"},
  _ when l.Contains("deadline exceeded")=>"Истекло время запуска",
  _ when l.Contains("network is unreachable")=>"Сеть недоступна",
  _ when l.Contains("default interface")=>"Основной адаптер не определён",
@@ -194,6 +226,7 @@ public partial class Client:Window{
  _ when l.Contains("dns")=>"Ошибка DNS",
  _ when l.Contains("panic")=>"Внутренняя ошибка ядра",
  _=>"Ошибка sing-box"};
+ if(reason!="Недостаточно прав")reason+=" ["+stage+"]";
  }
  }catch(IOException){}catch(ObjectDisposedException){}
  return reason;
@@ -262,7 +295,7 @@ public partial class Client:Window{
  catch(InvalidOperationException){}
  catch(System.ComponentModel.Win32Exception){if(!p.HasExited){core=p;status.Text="Не удалось отключить";return;}}
  p.Dispose();}
- engine?.Dispose();engine=null;activeConfig=null;ShowMode();power.Content="Подключить";status.Text="Отключено";}
+ engine?.Dispose();engine=null;connectionGuard?.Dispose();connectionGuard=null;activeConfig=null;ShowMode();power.Content="Подключить";status.Text="Отключено";}
  string activeConfig;
  string ConfigNow()=>s.Config(JsonNode.Parse(File.ReadAllText(s.Profile)).AsObject());
  void ShowMode(){
@@ -287,13 +320,14 @@ public partial class Client:Window{
  if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))throw new Exception("Для TUN запустите программу от имени администратора.");
  var cfg=validated??ConfigNow();
  try{
+ connectionGuard=ReserveAdapter(@"Local\BregovarVPN.Connection");
  engine=new Engine();
  engine.Check(cfg);
  var proc=Process.Start(engine.Info("run"));core=proc;
  power.Content="Отключить";status.Text="Запуск ядра…";
  profile.Text=Path.GetFileName(s.Profile);
  activeConfig=cfg;ShowMode();
- Log($"Start 0.5.1 attempt={attempt}");
+ Log($"Start 0.5.2 attempt={attempt}");
  _=MonitorCore(proc,attempt:attempt);
  if(core!=proc)return;
  proc.StandardInput.Write(cfg);proc.StandardInput.Close();}
