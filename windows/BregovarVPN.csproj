@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-<PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><NuGetAudit>false</NuGetAudit></PropertyGroup>
-<ItemGroup><EmbeddedResource Include="core.zip" LogicalName="core.zip" Condition="Exists('core.zip')" /></ItemGroup>
+<PropertyGroup><ApplicationIcon>Bregovar.ico</ApplicationIcon><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><NuGetAudit>false</NuGetAudit></PropertyGroup>
+<ItemGroup><Resource Include="Bregovar.ico"/><EmbeddedResource Include="core.zip" LogicalName="core.zip" Condition="Exists('core.zip')" /></ItemGroup>
 <Target Name="RequireCore" BeforeTargets="PrepareForBuild" Condition="'$(Configuration)'=='Release' and !Exists('core.zip')"><Error Text="Run Fetch-Core.ps1 before publishing." /></Target>
 </Project>
