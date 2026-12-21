@@ -17,13 +17,19 @@ public partial class Client:Window{
  if(args.Contains("--test-core")){
  try{Engine.SmokeTest();}catch(Exception ex){File.WriteAllText("core-test-error.txt",ex.Message); Environment.ExitCode=1;}return;}
  bool test=args.Contains("--test");
+ if(!test) AppDomain.CurrentDomain.UnhandledException+=(_,e)=>{
+ if(e.ExceptionObject is Exception ex) Log("Crash: "+ex.GetType().Name+" "+ex.StackTrace);};
  var app=new Application();
  var w=new Client(test);
- if(test)w.ContentRendered+=(_,_)=>{
+ if(test)w.ContentRendered+=async (_,_)=>{
  foreach(bool light in new[]{true,false}){
  w.Theme(light);w.Save();if(JsonSerializer.Deserialize<Settings>(File.ReadAllText(w.file)).Light!=light)throw new Exception();
  w.UpdateLayout();var v=(FrameworkElement)w.Content;var bmp=new RenderTargetBitmap((int)v.ActualWidth,(int)v.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(v);
  var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));using var fs=File.Create(light?"light.png":"dark.png");enc.Save(fs);}
+ var dummy=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe"),"/d /c exit 17"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true});
+ w.core=dummy;
+ await w.MonitorCore(dummy,true);
+ if(w.core!=null || !w.status.Text.Contains("17")) throw new Exception("Exit handling failed");
  w.Close();};
  app.Run(w);}
  void Theme(bool light){
@@ -82,9 +88,61 @@ public partial class Client:Window{
  Directory.CreateDirectory(Path.GetDirectoryName(file));
  File.WriteAllText(file+".tmp",JsonSerializer.Serialize(s));File.Move(file+".tmp",file,true);
  }
+ static void Log(string message){
+ try{
+ var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BregovarVPN");
+ Directory.CreateDirectory(dir);
+ var path=Path.Combine(dir,"diagnostics.log");
+ if(File.Exists(path)&&new FileInfo(path).Length>262144)File.Move(path,path+".old",true);
+ File.AppendAllText(path,$"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}\n");
+ }catch(IOException){}catch(UnauthorizedAccessException){}
+ }
+ static async Task<string> ReadReason(StreamReader reader){
+ string reason="Причина не указана";
+ try{
+ while(await reader.ReadLineAsync().ConfigureAwait(false) is string line){
+ var l=line.ToLowerInvariant();
+ if(!l.Contains("fatal")&&!l.Contains("error")&&!l.Contains("panic"))continue;
+ reason=l switch{
+ _ when l.Contains("access is denied")||l.Contains("permission denied")=>"Недостаточно прав",
+ _ when l.Contains("already exists")||l.Contains("already in use")=>"Конфликт адаптера или порта",
+ _ when l.Contains("wintun")||l.Contains("tun interface")=>"Ошибка адаптера TUN",
+ _ when l.Contains("timeout")=>"Истекло время ожидания",
+ _ when l.Contains("refused")=>"Соединение отклонено",
+ _ when l.Contains("handshake")||l.Contains("certificate")=>"Ошибка TLS",
+ _ when l.Contains("dns")=>"Ошибка DNS",
+ _ when l.Contains("panic")=>"Внутренняя ошибка ядра",
+ _=>"Ошибка sing-box"};
+ }
+ }catch(IOException){}catch(ObjectDisposedException){}
+ return reason;
+ }
+ async Task MonitorCore(Process p,bool test=false){
+ try{
+ var reason=ReadReason(p.StandardError);
+ await p.WaitForExitAsync();
+ var detail=await reason;
+ if(core!=p)return;
+ var code=p.ExitCode;
+ Stop();
+ status.Text=$"Ядро остановлено ({code})";
+ profile.Text=detail;
+ if(!test)Log($"Exit {code}: {detail}");
+ }catch(Exception e){
+ if(core!=p)return;
+ Log("Monitor: "+e.GetType().Name);
+ Stop();
+ status.Text="Ошибка контроля ядра";
+ }
+ }
  void Stop(){
- if(core!=null&&!core.HasExited){core.Kill();core.WaitForExit();}
- core?.Dispose();core=null;engine?.Dispose();engine=null;editor.IsEnabled=true;choose.IsEnabled=true;power.Content="Подключить";status.Text="Отключено";}
+ var p=core;core=null;
+ if(p!=null){
+ try{if(!p.HasExited){p.Kill();p.WaitForExit(3000);}}
+ catch(InvalidOperationException){}
+ catch(System.ComponentModel.Win32Exception){if(!p.HasExited){core=p;status.Text="Не удалось отключить";return;}}
+ p.Dispose();}
+ engine?.Dispose();engine=null;editor.IsEnabled=true;choose.IsEnabled=true;power.Content="Подключить";status.Text="Отключено";}
  void Connect(){
  if(core!=null){Stop();return;}
  if(!File.Exists(s.Profile))throw new Exception("Сначала выберите JSON-профиль сервера.");
@@ -93,10 +151,13 @@ public partial class Client:Window{
  try{
  engine=new Engine();
  engine.Check(cfg);
- var proc=new Process{StartInfo=engine.Info("run"),EnableRaisingEvents=true};
- proc.Exited+=(_,_)=>{if(IsLoaded)Dispatcher.BeginInvoke(()=>{if(core==proc){Stop();status.Text="Ядро остановлено";}});};
- proc.Start();core=proc;
- proc.BeginErrorReadLine();proc.StandardInput.Write(cfg);proc.StandardInput.Close();}
- catch{Stop();throw;}
- choose.IsEnabled=false;editor.IsEnabled=false;power.Content="Отключить";status.Text="Ядро запущено";}
+ var proc=Process.Start(engine.Info("run"));core=proc;
+ choose.IsEnabled=false;editor.IsEnabled=false;power.Content="Отключить";status.Text="Ядро запущено";
+ profile.Text=Path.GetFileName(s.Profile);
+ Log("Start 0.3.1: "+(s.Full?"full":"split"));
+ _=MonitorCore(proc);
+ if(core!=proc)return;
+ proc.StandardInput.Write(cfg);proc.StandardInput.Close();}
+ catch(Exception e){Log("Start failed: "+e.GetType().Name);Stop();throw;}
+ }
 }
