@@ -1,0 +1,10 @@
+bin/
+obj/
+.dotnet/
+.vs/
+*.json
+*.exe
+*.user
+*.key
+*.pem
+.env*
