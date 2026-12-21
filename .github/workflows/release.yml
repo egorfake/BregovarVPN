@@ -1,0 +1,36 @@
+name: Release Windows
+on:
+  push:
+    branches: [main]
+    paths: ['VERSION']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build Windows x64
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid VERSION' }
+          "VERSION=$v" >> $env:GITHUB_ENV
+          dotnet publish windows/BregovarVPN.csproj -c Release -r win-x64 --self-contained true -p:Version=$v -o dist
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item README.txt dist
+          Compress-Archive dist/* "BregovarVPN-$v-win-x64.zip"
+      - name: Publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = $env:VERSION
+          gh release create "v$v" "BregovarVPN-$v-win-x64.zip" --target $env:GITHUB_SHA --prerelease --title "BregovarVPN $v" --notes "Windows x64. Распакуйте архив и запустите BregovarVPN.exe. Это предварительная версия интерфейса. Ядро sing-box и профиль VPN не включены."
