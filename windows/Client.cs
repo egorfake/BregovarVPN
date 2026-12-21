@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Security.Principal;
-class Settings { public bool Light {get;set;}
+partial class Settings { public bool Light {get;set;}
  public Dictionary<string,bool> Apps {get;set;}=new();
  public Dictionary<string,bool> Sites {get;set;}=new();
  public string Profile {get;set;}="";
@@ -12,7 +12,7 @@ class Settings { public bool Light {get;set;}
  vpn["tag"]="vpn";
  var rules=new List<object>{new{action="sniff"},new{protocol="dns",action="hijack-dns"},new{ip_is_private=true,outbound="direct"}};
  var apps=Apps.Where(i=>i.Value).Select(i=>i.Key).ToArray();
- var sites=Sites.Where(i=>i.Value).Select(i=>i.Key).ToArray();
+ var sites=Sites.Concat(PrivateSites).Where(i=>i.Value).Select(i=>i.Key).OrderBy(k=>k).ToArray();
  if(!Full && apps.Length>0)rules.Add(new{process_path=apps,outbound="vpn"});
  if(!Full && sites.Length>0)rules.Add(new{domain_suffix=sites,outbound="vpn"});
  return JsonSerializer.Serialize(new{

@@ -20,8 +20,29 @@ public partial class Client:Window{
  if(!test) AppDomain.CurrentDomain.UnhandledException+=(_,e)=>{
  if(e.ExceptionObject is Exception ex) Log("Crash: "+ex.GetType().Name+" "+ex.StackTrace);};
  var app=new Application();
- var w=new Client(test);
+ Client w;
+ try{w=new Client(test);}catch(Exception e){MessageBox.Show("Не удалось открыть настройки. Данные не перезаписаны. "+e.GetType().Name,"BregovarVPN");return;}
+ if(!test){
+ if(!w.StartNormally(args))return;
+ w.InitTray();
+ }
  if(test)w.ContentRendered+=async (_,_)=>{
+ if(!args.Contains("--ui-only")){
+ var vtest=new Settings{AutoConnect=true,CloseToTray=true};
+ vtest.SetPassword("test-password");
+ vtest.PrivateSites.Add("hidden.example",true);
+ vtest.Seal();
+ var raw=JsonSerializer.Serialize(vtest);
+ var restored=JsonSerializer.Deserialize<Settings>(raw);
+ restored.ReadVault();
+ if(raw.Contains("hidden.example")||raw.Contains("test-password")||!restored.Verify("test-password")||restored.Verify("wrong")||!restored.AutoConnect||!restored.CloseToTray||
+ !restored.Config(new JsonObject{["type"]="vless",["server"]="192.0.2.1",["uuid"]="test"}).Contains("hidden.example"))throw new Exception("Vault failed");
+ }
+ if(args.Contains("--ui-only")){
+ w.s.PrivateSites.Clear();
+ w.s.SetPassword("test-password");
+ if(!w.s.Verify("test-password")||w.s.Verify("wrong"))throw new Exception("Verification failed");
+ }
  foreach(bool light in new[]{true,false}){
  w.Theme(light);w.Save();if(JsonSerializer.Deserialize<Settings>(File.ReadAllText(w.file)).Light!=light)throw new Exception();
  w.UpdateLayout();var v=(FrameworkElement)w.Content;var bmp=new RenderTargetBitmap((int)v.ActualWidth,(int)v.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(v);
@@ -56,12 +77,13 @@ public partial class Client:Window{
  using(var stream=Application.GetResourceStream(new Uri("Bregovar.ico",UriKind.Relative)).Stream){
  var frames=new IconBitmapDecoder(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames;
  logo.Source=frames.OrderByDescending(f=>f.PixelWidth).First();}
- if(test){file=Path.GetFullPath("test.json");s.Sites["example.com"]=true;s.Apps[@"C:\Windows\notepad.exe"]=false;}
+ if(test){file=Path.GetFullPath("test.json");s.Sites["example.com"]=true;s.PrivateSites["secret.example"]=true;s.Apps[@"C:\Windows\notepad.exe"]=false;}
  else if(File.Exists(file))s=JsonSerializer.Deserialize<Settings>(File.ReadAllText(file));
+ s.ReadVault();options.Click+=(_,_)=>Safe(Preferences);
  Theme(s.Light);day.Click+=(_,_)=>Safe(()=>{Theme(true);Save();});night.Click+=(_,_)=>Safe(()=>{Theme(false);Save();});
  void Profile()=>profile.Text=s.Profile==""?"Профиль сервера не выбран":Path.GetFileName(s.Profile);
  Profile();choose.Click+=(_,_)=>Safe(()=>{var d=new OpenFileDialog{Filter="VLESS outbound|*.json"};if(d.ShowDialog()!=true)return;s.Config(JsonNode.Parse(File.ReadAllText(d.FileName)).AsObject());s.Profile=d.FileName;Profile();Save();});
- power.Click+=(_,_)=>Safe(Connect);Closing+=(_,_)=>Stop();
+ power.Click+=(_,_)=>Safe(Connect);
  Box(true,s.Apps);Box(false,s.Sites);
  void Mode()=>ShowMode();
  applyRules.Click+=(_,_)=>Safe(ApplyChanges);
@@ -70,36 +92,71 @@ public partial class Client:Window{
  var panel=new DockPanel();var card=new Border{Style=(Style)Resources["glass"],Child=panel};Grid.SetColumn(card,app?0:2);boxes.Children.Add(card);
  void Top(FrameworkElement el){DockPanel.SetDock(el,Dock.Top);panel.Children.Add(el);}
  Top(new TextBlock{Text=app?"Программы":"Сайты",FontSize=21,FontWeight=FontWeights.SemiBold});
- var sub=new TextBlock{Text=app?"Выберите файл или запущенный процесс":"Укажите домен или ссылку вместе с поддоменами",Margin=new Thickness(0,5,0,18),FontSize=13};sub.SetResourceReference(ForegroundProperty,"sub");Top(sub);
+ var sub=new TextBlock{Text=app?"Выберите файл или запущенный процесс":"◉ — добавить сразу под блюр",Margin=new Thickness(0,5,0,18),FontSize=13};sub.SetResourceReference(ForegroundProperty,"sub");Top(sub);
  var bar=new DockPanel{Margin=new Thickness(0,0,0,13)};Top(bar);
  var list=new StackPanel();panel.Children.Add(new ScrollViewer{Content=list,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
  Button Btn(string t,Action act){var b=new Button{Content=t};b.Click+=(_,_)=>Safe(act);return b;}
  void Refresh(){
  list.Children.Clear();
- if(data.Count==0)list.Children.Add(new TextBlock{Text=app?"Пока нет программ":"Пока нет сайтов",HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,40,0,0),Opacity=.7});
+ if(data.Count==0&&(app||s.PrivateSites.Count==0))list.Children.Add(new TextBlock{Text=app?"Пока нет программ":"Пока нет сайтов",HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,40,0,0),Opacity=.7});
  foreach(var key in data.Keys){
  var row=new DockPanel();var del=Btn("×",()=>{data.Remove(key);Save();Refresh();});del.ToolTip="Удалить";del.FontSize=19;del.Padding=new Thickness(10,3,10,5);del.Background=Brushes.Transparent;DockPanel.SetDock(del,Dock.Right);row.Children.Add(del);
+ if(!app){
+ var hide=Btn("Скрыть",()=>{
+ if(s.Verifier==null&&!Password(this,true))return;
+ EditSites(()=>{s.PrivateSites[key]=data[key];data.Remove(key);});Refresh();});
+ hide.Padding=new Thickness(9,4,9,4);hide.Margin=new Thickness(8,0,0,0);DockPanel.SetDock(hide,Dock.Right);row.Children.Add(hide);
+ }
  var check=new CheckBox{IsChecked=data[key],ToolTip=key,Content=LabelFor(key,app)};
  check.Click+=(_,_)=>Safe(()=>{data[key]=check.IsChecked==true;Save();});row.Children.Add(check);
- var wrap=new Border{Child=row,CornerRadius=new CornerRadius(15),Margin=new Thickness(0,3,0,3),Padding=new Thickness(14,7,3,7)};wrap.SetResourceReference(BackgroundProperty,"fill");list.Children.Add(wrap);}}
+ var wrap=new Border{Child=row,CornerRadius=new CornerRadius(15),Margin=new Thickness(0,3,0,3),Padding=new Thickness(14,7,3,7)};wrap.SetResourceReference(BackgroundProperty,"fill");list.Children.Add(wrap);}
+ if(!app)foreach(var secret in s.PrivateSites.Keys){
+ var row=new DockPanel();
+ var reveal=Btn("Показать",()=>InspectSite(secret,Refresh));DockPanel.SetDock(reveal,Dock.Right);row.Children.Add(reveal);
+ row.Children.Add(new TextBlock{Text="•••••  ••••••••  ••••",VerticalAlignment=VerticalAlignment.Center,FontSize=17,Effect=new System.Windows.Media.Effects.BlurEffect{Radius=8}});
+ var box=new Border{Child=row,CornerRadius=new CornerRadius(14),Padding=new Thickness(14,6,9,6),Margin=new Thickness(0,3,0,3)};
+ box.SetResourceReference(BackgroundProperty,"fill");list.Children.Add(box);
+ }
+ }
  Refresh();
- void Add(string k){if(data.Keys.Contains(k,StringComparer.OrdinalIgnoreCase))throw new Exception("Уже есть в списке");data.Add(k,true);Save();Refresh();}
+ void Add(string k){if(!app&&s.PrivateSites.ContainsKey(k)){if(Password(this))MessageBox.Show("Уже есть в скрытых сайтах");return;}if(data.Keys.Contains(k,StringComparer.OrdinalIgnoreCase))throw new Exception("Уже есть в списке");data.Add(k,true);Save();Refresh();}
  if(app){
  var pick=Btn("＋  Файл .exe",()=>{var d=new OpenFileDialog{Filter="Программы|*.exe"};if(d.ShowDialog()==true)Add(d.FileName);});pick.Margin=new Thickness(0,0,9,0);bar.Children.Add(pick);
  bar.Children.Add(Btn("Из запущенных",()=>Pick(Add)));}
  else{
- var input=new TextBox{Background=Brushes.Transparent,Foreground=Foreground,CaretBrush=Foreground,BorderThickness=new Thickness(0),VerticalContentAlignment=VerticalAlignment.Center,ToolTip="example.com"};input.SetResourceReference(ForegroundProperty,"ink");input.SetResourceReference(TextBox.CaretBrushProperty,"ink");
- void Submit(){Add(Domain(input.Text));input.Clear();}
- var add=Btn("＋  Добавить",Submit);DockPanel.SetDock(add,Dock.Right);bar.Children.Add(add);input.KeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Enter)Safe(Submit);};
+ var input=new TextBox{IsUndoEnabled=false,Background=Brushes.Transparent,Foreground=Foreground,CaretBrush=Foreground,BorderThickness=new Thickness(0),VerticalContentAlignment=VerticalAlignment.Center,ToolTip="example.com"};input.SetResourceReference(ForegroundProperty,"ink");input.SetResourceReference(TextBox.CaretBrushProperty,"ink");
+ void Submit(){var host=Domain(input.Text);input.Clear();Add(host);}
+ var add=Btn("Добавить",Submit);DockPanel.SetDock(add,Dock.Right);bar.Children.Add(add);
+ var secretBtn=Btn("◉",()=>{
+ var host=Domain(input.Text);
+ if(s.Verifier==null&&!Password(this,true))return;
+ input.Clear();
+ if(!s.PrivateSites.ContainsKey(host)){
+ EditSites(()=>{s.PrivateSites[host]=data.TryGetValue(host,out var was)?was:true;
+ data.Remove(host);});Refresh();}
+ });
+ secretBtn.Padding=new Thickness(10,4,10,4);secretBtn.ToolTip="Добавить сразу под блюр";secretBtn.Margin=new Thickness(0,0,6,0);
+ DockPanel.SetDock(secretBtn,Dock.Right);bar.Children.Add(secretBtn);
+ input.KeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Enter)Safe(Submit);};
  var frame=new Border{Child=input,CornerRadius=new CornerRadius(15),Margin=new Thickness(0,0,9,0),Padding=new Thickness(11,0,11,0),BorderThickness=new Thickness(1)};frame.SetResourceReference(BorderBrushProperty,"off");bar.Children.Add(frame);}}
  static string Domain(string str){
  str=str.Trim();
  if(!Uri.TryCreate(str.Contains("://")?str:"https://"+str,UriKind.Absolute,out var u)||u.HostNameType!=UriHostNameType.Dns||!u.Host.Contains('.')||u.UserInfo!=""||u.Scheme is not ("http" or "https"))throw new Exception("Введите домен или ссылку, например example.com");
  return u.IdnHost.TrimEnd('.').ToLowerInvariant();
  }
+ void EditSites(Action action){
+ var visible=s.Sites.ToArray();var hidden=s.PrivateSites.ToArray();var vault=s.Vault;
+ try{action();Save();}
+ catch{
+ s.Sites.Clear();s.PrivateSites.Clear();s.Vault=vault;
+ foreach(var kv in visible)s.Sites.Add(kv.Key,kv.Value);
+ foreach(var kv in hidden)s.PrivateSites.Add(kv.Key,kv.Value);
+ throw;
+ }
+ }
  void Save(){
  Directory.CreateDirectory(Path.GetDirectoryName(file));
- File.WriteAllText(file+".tmp",JsonSerializer.Serialize(s));File.Move(file+".tmp",file,true);ShowMode();
+ try{s.Seal();}catch(System.Security.Cryptography.CryptographicException){throw new Exception("Windows не смогла защитить список сайтов. Изменения не сохранены.");}File.WriteAllText(file+".tmp",JsonSerializer.Serialize(s));File.Move(file+".tmp",file,true);ShowMode();
  }
  static void Log(string message){
  try{
@@ -186,7 +243,7 @@ public partial class Client:Window{
  power.Content="Отключить";status.Text="Ядро запущено";
  profile.Text=Path.GetFileName(s.Profile);
  activeConfig=cfg;ShowMode();
- Log("Start 0.4.0: "+(s.Full?"full":"split"));
+ Log("Start 0.5.0: "+(s.Full?"full":"split"));
  _=MonitorCore(proc);
  if(core!=proc)return;
  proc.StandardInput.Write(cfg);proc.StandardInput.Close();}

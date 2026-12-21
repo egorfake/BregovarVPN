@@ -12,7 +12,7 @@
 <DockPanel Margin="30,22">
 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,21">
 <Border DockPanel.Dock="Right" Style="{StaticResource glass}" Padding="4" CornerRadius="20"><StackPanel Orientation="Horizontal"><Button Name="day" Content="☀  Светлая"/><Button Name="night" Content="☾  Тёмная"/></StackPanel></Border>
-<Image Name="logo" Width="46" Height="46" RenderOptions.BitmapScalingMode="HighQuality"/>
+<Button Name="options" DockPanel.Dock="Right" Content="⚙  Настройки" Margin="0,0,14,0" VerticalAlignment="Center"/><Image Name="logo" Width="46" Height="46" RenderOptions.BitmapScalingMode="HighQuality"/>
 <TextBlock VerticalAlignment="Center" FontWeight="Bold" FontSize="23" Margin="13,0">BregovarVPN</TextBlock></DockPanel>
 <Border DockPanel.Dock="Top" Style="{StaticResource glass}" Margin="0,0,0,16"><DockPanel>
 <Button Name="power" DockPanel.Dock="Right" Content="Подключить" Background="#6951DF" Foreground="White" FontWeight="SemiBold" Width="176" Height="49"/>
