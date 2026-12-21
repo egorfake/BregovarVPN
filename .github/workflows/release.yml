@@ -49,4 +49,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = $env:VERSION
-          gh release create "v$v" BregovarVPN-Lite.exe BregovarVPN-Full.exe --target $env:GITHUB_SHA --prerelease --title "BregovarVPN $v" --notes "Windows x64. Выберите один файл. Lite требует .NET Desktop Runtime 10 x64. Full включает .NET. Добавлены скрытые сайты с паролем, трей, автозагрузка и автоподключение. Встроено ядро sing-box 1.14.10 (GPLv3+, исходники https://github.com/SagerNet/sing-box/tree/v1.14.10). Личный профиль Windows загружается отдельно."
+          gh release create "v$v" BregovarVPN-Lite.exe BregovarVPN-Full.exe --target $env:GITHUB_SHA --prerelease --title "BregovarVPN $v" --notes "Windows x64. Выберите один файл. Lite требует .NET Desktop Runtime 10 x64. Full включает .NET. При ранней остановке ядра клиент повторяет запуск один раз. В журнал добавлены время работы и этап запуска. Встроено ядро sing-box 1.14.10 (GPLv3+, исходники https://github.com/SagerNet/sing-box/tree/v1.14.10). Личный профиль Windows загружается отдельно."

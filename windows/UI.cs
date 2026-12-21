@@ -64,6 +64,13 @@ public partial class Client:Window{
  w.core=dummy;
  await w.MonitorCore(dummy,true);
  if(w.core!=null || !w.status.Text.Contains("17")) throw new Exception("Exit handling failed");
+ int retries=0;
+ if(!CanRetry(1,10000,"timeout")||CanRetry(2,10000,"timeout")||CanRetry(1,40000,"timeout")||CanRetry(1,100,"Недостаточно прав"))throw new Exception("Retry policy failed");
+ await w.RetryOnce(()=>retries++,10);
+ var waiting=w.RetryOnce(()=>retries++,20);
+ w.Connect();
+ await waiting;
+ if(retries!=1||w.pendingRetry)throw new Exception("Retry cancellation failed");
  w.Close();};
  app.Run(w);}
  void Theme(bool light){
@@ -167,15 +174,19 @@ public partial class Client:Window{
  File.AppendAllText(path,$"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}\n");
  }catch(IOException){}catch(UnauthorizedAccessException){}
  }
- static async Task<string> ReadReason(StreamReader reader){
+ static async Task<string> ReadReason(StreamReader reader,Action ready){
  string reason="Причина не указана";
  try{
  while(await reader.ReadLineAsync().ConfigureAwait(false) is string line){
  var l=line.ToLowerInvariant();
+ if(l.Contains("sing-box started"))ready();
  if(!l.Contains("fatal")&&!l.Contains("error")&&!l.Contains("panic"))continue;
  reason=l switch{
  _ when l.Contains("access is denied")||l.Contains("permission denied")=>"Недостаточно прав",
  _ when l.Contains("already exists")||l.Contains("already in use")=>"Конфликт адаптера или порта",
+ _ when l.Contains("deadline exceeded")=>"Истекло время запуска",
+ _ when l.Contains("network is unreachable")=>"Сеть недоступна",
+ _ when l.Contains("default interface")=>"Основной адаптер не определён",
  _ when l.Contains("wintun")||l.Contains("tun interface")=>"Ошибка адаптера TUN",
  _ when l.Contains("timeout")=>"Истекло время ожидания",
  _ when l.Contains("refused")=>"Соединение отклонено",
@@ -187,25 +198,64 @@ public partial class Client:Window{
  }catch(IOException){}catch(ObjectDisposedException){}
  return reason;
  }
- async Task MonitorCore(Process p,bool test=false){
- try{
- var reason=ReadReason(p.StandardError);
- await p.WaitForExitAsync();
- var detail=await reason;
- if(core!=p)return;
- var code=p.ExitCode;
- Stop();
- status.Text=$"Ядро остановлено ({code})";
- profile.Text=detail;
- if(!test)Log($"Exit {code}: {detail}");
- }catch(Exception e){
- if(core!=p)return;
- Log("Monitor: "+e.GetType().Name);
- Stop();
- status.Text="Ошибка контроля ядра";
+ bool pendingRetry;
+ long generation;
+ static bool CanRetry(int attempt,long elapsed,string reason)=>
+     attempt==1 && elapsed<=30000 && reason!="Недостаточно прав";
+ async Task RetryOnce(Action restart,int delay=2000){
+    var id=++generation;
+    pendingRetry=true;
+    power.Content="Отменить";
+    status.Text="Повторный запуск…";
+    profile.Text="VPN отключён. Повтор через 2 секунды.";
+    await Task.Delay(delay);
+    if(id!=generation||!pendingRetry||core!=null)return;
+    pendingRetry=false;
+    power.Content="Подключить";
+    status.Text="Отключено";
+    Safe(restart);
  }
+ async Task MonitorCore(Process p,bool test=false,int attempt=1){
+    var clock=Stopwatch.StartNew();
+    bool ready=false;
+    try{
+        var output=ReadReason(p.StandardError,()=>{
+            Dispatcher.InvokeAsync(()=>{
+                if(core!=p||ready)return;
+                ready=true;
+                status.Text="Ядро запущено";
+                if(!test)Log($"Ready attempt={attempt} ms={clock.ElapsedMilliseconds}");
+            });
+        });
+        try{await p.WaitForExitAsync();}
+        catch(Exception ex){
+            if(core!=p)return;
+            if(!test)Log("Wait fallback: "+ex.GetType().Name);
+            while(core==p&&!p.HasExited)await Task.Delay(500);
+        }
+        if(core!=p)return;
+        long ms=clock.ElapsedMilliseconds;
+        var code=p.ExitCode;
+        string detail;
+        try{detail=await output.WaitAsync(TimeSpan.FromSeconds(1));}
+        catch(Exception ex){detail="Ошибка чтения журнала: "+ex.GetType().Name;}
+        if(core!=p)return;
+        string previous=activeConfig;
+        Stop();
+        status.Text=$"Ядро остановлено ({code})";
+        profile.Text=detail;
+        if(!test)Log($"Exit {code} attempt={attempt} ms={ms} ready={ready}: {detail}");
+        if(!test&&previous!=null&&CanRetry(attempt,ms,detail))
+            await RetryOnce(()=>Connect(previous,2));
+    }catch(Exception e){
+        if(core!=p)return;
+        Log("Monitor: "+e.GetType().Name);
+        status.Text="Проверьте подключение";
+        profile.Text="Ошибка контроля ядра. Отключите VPN вручную.";
+    }
  }
  void Stop(){
+ generation++;pendingRetry=false;
  var p=core;core=null;
  if(p!=null){
  try{if(!p.HasExited){p.Kill();p.WaitForExit(3000);}}
@@ -231,20 +281,20 @@ public partial class Client:Window{
  if(core==null)Connect(cfg);
  }
  void Connect()=>Connect(null);
- void Connect(string validated){
- if(core!=null){Stop();return;}
- if(!File.Exists(s.Profile))throw new Exception("Сначала выберите JSON-профиль сервера.");
+ void Connect(string validated,int attempt=1){
+ if(core!=null||pendingRetry){Stop();return;}
+ if(validated==null&&!File.Exists(s.Profile))throw new Exception("Сначала выберите JSON-профиль сервера.");
  if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))throw new Exception("Для TUN запустите программу от имени администратора.");
  var cfg=validated??ConfigNow();
  try{
  engine=new Engine();
  engine.Check(cfg);
  var proc=Process.Start(engine.Info("run"));core=proc;
- power.Content="Отключить";status.Text="Ядро запущено";
+ power.Content="Отключить";status.Text="Запуск ядра…";
  profile.Text=Path.GetFileName(s.Profile);
  activeConfig=cfg;ShowMode();
- Log("Start 0.5.0: "+(s.Full?"full":"split"));
- _=MonitorCore(proc);
+ Log($"Start 0.5.1 attempt={attempt}");
+ _=MonitorCore(proc,attempt:attempt);
  if(core!=proc)return;
  proc.StandardInput.Write(cfg);proc.StandardInput.Close();}
  catch(Exception e){Log("Start failed: "+e.GetType().Name);Stop();throw;}

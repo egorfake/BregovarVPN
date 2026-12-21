@@ -59,7 +59,7 @@ public partial class Client {
         var menu=new Forms.ContextMenuStrip();
         menu.Items.Add("Открыть",null,(_,_)=>RestoreWindow());
         var toggle=menu.Items.Add("Подключить",null,(_,_)=>Safe(Connect));
-        menu.Opening+=(_,_)=>toggle.Text=core==null?"Подключить":"Отключить";
+        menu.Opening+=(_,_)=>toggle.Text=pendingRetry?"Отменить повтор":core==null?"Подключить":"Отключить";
         menu.Items.Add("Выход",null,(_,_)=>{exiting=true;Close();});
         using var stream=Application.GetResourceStream(new Uri("Bregovar.ico",UriKind.Relative)).Stream;
         tray=new Forms.NotifyIcon{Icon=new System.Drawing.Icon(stream,32,32),Text="BregovarVPN",ContextMenuStrip=menu,Visible=true};
