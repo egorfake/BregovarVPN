@@ -8,3 +8,6 @@ obj/
 *.key
 *.pem
 .env*
+windows/core.zip
+windows/core.zip.download
+core-test-error.txt

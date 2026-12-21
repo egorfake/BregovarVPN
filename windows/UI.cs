@@ -12,7 +12,10 @@ public partial class Client:Window{
  Settings s=new();
  string file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BregovarVPN","settings.json");
  Process core;
+ Engine engine;
  [STAThread] static void Main(string[] args){
+ if(args.Contains("--test-core")){
+ try{Engine.SmokeTest();}catch(Exception ex){File.WriteAllText("core-test-error.txt",ex.Message); Environment.ExitCode=1;}return;}
  bool test=args.Contains("--test");
  var app=new Application();
  var w=new Client(test);
@@ -81,18 +84,19 @@ public partial class Client:Window{
  }
  void Stop(){
  if(core!=null&&!core.HasExited){core.Kill();core.WaitForExit();}
- core=null;editor.IsEnabled=true;choose.IsEnabled=true;power.Content="Подключить";status.Text="Отключено";}
+ core?.Dispose();core=null;engine?.Dispose();engine=null;editor.IsEnabled=true;choose.IsEnabled=true;power.Content="Подключить";status.Text="Отключено";}
  void Connect(){
  if(core!=null){Stop();return;}
  if(!File.Exists(s.Profile))throw new Exception("Сначала выберите JSON-профиль сервера.");
- string exe=Path.Combine(AppContext.BaseDirectory,"sing-box.exe");
- if(!File.Exists(exe))throw new Exception("Поместите sing-box.exe рядом с BregovarVPN.exe.");
  if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))throw new Exception("Для TUN запустите программу от имени администратора.");
  var cfg=s.Config(JsonNode.Parse(File.ReadAllText(s.Profile)).AsObject());
- var proc=new Process{StartInfo=new(exe,"run -c stdin"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardError=true},EnableRaisingEvents=true};
+ try{
+ engine=new Engine();
+ engine.Check(cfg);
+ var proc=new Process{StartInfo=engine.Info("run"),EnableRaisingEvents=true};
  proc.Exited+=(_,_)=>{if(IsLoaded)Dispatcher.BeginInvoke(()=>{if(core==proc){Stop();status.Text="Ядро остановлено";}});};
  proc.Start();core=proc;
- try{proc.BeginErrorReadLine();proc.StandardInput.Write(cfg);proc.StandardInput.Close();}
+ proc.BeginErrorReadLine();proc.StandardInput.Write(cfg);proc.StandardInput.Close();}
  catch{Stop();throw;}
  choose.IsEnabled=false;editor.IsEnabled=false;power.Content="Отключить";status.Text="Ядро запущено";}
 }
