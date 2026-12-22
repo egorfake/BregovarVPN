@@ -365,7 +365,7 @@ public partial class Client:Window{
  power.Content="Отключить";status.Text="Запуск ядра…";
  profile.Text=Path.GetFileName(s.Profile);
  activeConfig=cfg;ShowMode();
- Log($"Start 0.6.2 attempt={attempt}");
+ Log($"Start 0.6.3 attempt={attempt}");
  _=MonitorCore(proc,attempt:attempt);
  if(core!=proc)return;
  proc.StandardInput.Write(prepared);proc.StandardInput.Close();}

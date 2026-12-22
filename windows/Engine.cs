@@ -104,9 +104,19 @@ internal sealed class Engine : IDisposable
                 System.Net.IPAddress.Parse("192.0.2.55"),System.Net.IPAddress.Parse("2001:db8::2")});
             if(!prepared.Contains("192.0.2.55/32")||!prepared.Contains("2001:db8::2/128"))throw new Exception("Host masks");
             engine.Check(prepared,true);
+            settings.DirectIPv4.Add("direct.example");
+            var force=settings.Config(outbound);
+            var parsed=JsonNode.Parse(force);
+            var ordered=parsed["route"]["rules"].AsArray();
+            var special=ordered.First(r=>r["domain"]!=null||r["domain_suffix"]!=null||r["process_path"]!=null);
+            if((string)special["outbound"]!="direct4"||(string)special["domain"][0]!="direct.example"||
+               (string)special["override_address"]!="direct.example"||settings.BypassHosts()!=""||
+               (string)parsed["outbounds"][2]["domain_resolver"]["strategy"]!="ipv4_only"||
+               force.Contains("AAAA")!=(mode!=1))throw new Exception("IPv4 rule failed");
+            engine.Check(force,true);
             settings.DirectSites["direct.example"]=false;
             if(settings.BypassHosts()!=""||settings.Config(outbound)!=json)throw new Exception("Disabled exception");
-            settings.DirectSites.Clear();settings.OutsideTun.Clear();
+            settings.DirectSites.Clear();settings.OutsideTun.Clear();settings.DirectIPv4.Clear();
         }
     }
 

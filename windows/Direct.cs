@@ -43,8 +43,9 @@ public partial class Client {
         void Change(Action edit){
             var before=new Dictionary<string,bool>(s.DirectSites);
             var bypass=new HashSet<string>(s.OutsideTun);
+            var old4=new HashSet<string>(s.DirectIPv4);
             try{edit();Save();}
-            catch{s.DirectSites=before;s.OutsideTun=bypass;throw;}
+            catch{s.DirectSites=before;s.OutsideTun=bypass;s.DirectIPv4=old4;throw;}
             finally{Refresh();}
         }
         void Refresh(){
@@ -54,18 +55,25 @@ public partial class Client {
                 var row=new DockPanel{Margin=new Thickness(0,8,0,4)};
                 var remove=new Button{Content="Удалить",Padding=new Thickness(9,4,9,4)};
                 DockPanel.SetDock(remove,Dock.Right);
-                remove.Click+=(_,_)=>Safe(()=>Change(()=>{s.DirectSites.Remove(host);s.OutsideTun.Remove(host);}));
+                remove.Click+=(_,_)=>Safe(()=>Change(()=>{s.DirectSites.Remove(host);s.OutsideTun.Remove(host);s.DirectIPv4.Remove(host);}));
                 row.Children.Add(remove);
                 var on=new CheckBox{IsChecked=s.DirectSites[host],Content=new TextBlock{Text=host,Width=235,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=host}};
                 on.Click+=(_,_)=>Safe(()=>Change(()=>s.DirectSites[host]=on.IsChecked==true));
                 row.Children.Add(on);list.Children.Add(row);
+                var only4=new CheckBox{Content="Только IPv4",IsChecked=s.DirectIPv4.Contains(host),IsEnabled=s.DirectSites[host],Margin=new Thickness(16,3,0,6),
+                    ToolTip="Для точного имени, когда ядро распознало домен. Отключает обход TUN по IP."};
+                only4.Click+=(_,_)=>Safe(()=>Change(()=>{
+                    if(only4.IsChecked==true){s.OutsideTun.Remove(host);s.DirectIPv4.Add(host);}
+                    else s.DirectIPv4.Remove(host);
+                }));
+                list.Children.Add(only4);
                 var bypass=new CheckBox{Content="Обход TUN по IP",IsChecked=s.OutsideTun.Contains(host),IsEnabled=s.DirectSites[host],Margin=new Thickness(16,3,0,12)};
                 bypass.Click+=(_,_)=>Safe(()=>{
                     bool enable=bypass.IsChecked==true;
                     if(enable && MessageBox.Show(f,"При подключении Windows получит IP этого точного имени через DNS. Все приложения, включая выбранные для VPN, и другие сайты на этих IP пойдут напрямую даже в полном режиме. При смене IP переподключитесь. Включить?", "Обход TUN",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes){
                         bypass.IsChecked=false;return;
                     }
-                    Change(()=>{if(enable)s.OutsideTun.Add(host);else s.OutsideTun.Remove(host);});
+                    Change(()=>{if(enable){s.DirectIPv4.Remove(host);s.OutsideTun.Add(host);}else s.OutsideTun.Remove(host);});
                 });
                 list.Children.Add(bypass);
             }
