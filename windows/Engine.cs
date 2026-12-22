@@ -112,7 +112,7 @@ internal sealed class Engine : IDisposable
             if((string)special["outbound"]!="direct4"||(string)special["domain"][0]!="direct.example"||
                (string)special["override_address"]!="direct.example"||settings.BypassHosts()!=""||
                (string)parsed["outbounds"][2]["domain_resolver"]["strategy"]!="ipv4_only"||
-               force.Contains("AAAA")!=(mode!=1))throw new Exception("IPv4 rule failed");
+               parsed["dns"]["rules"].AsArray().Any(r=>(string)r["query_type"][0]=="AAAA"&&(string)r["domain"][0]=="direct.example"&&(string)r["rcode"]=="NOERROR")!=(mode!=1))throw new Exception("IPv4 rule failed");
             engine.Check(force,true);
             settings.DirectSites["direct.example"]=false;
             if(settings.BypassHosts()!=""||settings.Config(outbound)!=json)throw new Exception("Disabled exception");
