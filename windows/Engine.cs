@@ -26,7 +26,7 @@ internal sealed class Engine : IDisposable
     }
 
     public ProcessStartInfo Info(string verb) => new(exe,verb+" -c stdin") {
-        WorkingDirectory=dir, UseShellExecute=false, CreateNoWindow=true,
+        WorkingDirectory=dir, UseShellExecute=false, CreateNoWindow=verb!="run", WindowStyle=ProcessWindowStyle.Hidden,
         RedirectStandardInput=true, StandardInputEncoding=new UTF8Encoding(false),
         RedirectStandardError=true
     };
@@ -48,15 +48,34 @@ internal sealed class Engine : IDisposable
         var settings=new Settings();
         settings.Apps[@"C:\Windows\notepad.exe"]=true;
         settings.Sites["example.org"]=true;
-        foreach(bool all in new[]{false,true}) {
-            settings.Full=all;
+        using(var idle=Process.Start(engine.Info("run"))){
+            try{
+                idle.StandardInput.Write("{}");
+                idle.StandardInput.Close();
+                var line=Task.Run(async ()=>{
+                    while(await idle.StandardError.ReadLineAsync() is string text)
+                        if(text.Contains("sing-box started"))return true;
+                    return false;
+                });
+                if(!line.Wait(5000)||!line.Result||!CoreShutdown.Interrupt(idle)||idle.ExitCode!=0)
+                    throw new Exception("Clean shutdown failed "+(idle.HasExited?idle.ExitCode:"alive"));
+            }finally{if(!idle.HasExited)idle.Kill();}
+        }
+        foreach(int mode in new[]{0,1,2}) {
+            settings.Full=mode==2;
+            settings.AppsOnly=mode!=0;
             var outbound=JsonNode.Parse("""
             {"type":"vless","server":"192.0.2.1","server_port":8443,
              "uuid":"25ec95d2-8e4d-40c3-99ed-28f804e17317","flow":"xtls-rprx-vision",
              "tls":{"enabled":true,"server_name":"example.org","utls":{"enabled":true,"fingerprint":"chrome"},
              "reality":{"enabled":true,"public_key":"CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","short_id":"1234567890abcdef"}}}
             """).AsObject();
-            engine.Check(settings.Config(outbound),true);
+            var json=settings.Config(outbound);
+            
+            if(json.Contains("domain_suffix")!=(mode==0)||json.Contains("process_path")!=(mode!=2)||
+               json.Contains("hijack-dns")!=(mode!=1)||json.Contains("\"strict_route\":true")!=(mode!=1))
+                throw new Exception("Mode failed");
+            engine.Check(json,true);
         }
     }
 

@@ -47,6 +47,14 @@ public partial class Client:Window{
  w.Theme(light);w.Save();if(JsonSerializer.Deserialize<Settings>(File.ReadAllText(w.file)).Light!=light)throw new Exception();
  w.UpdateLayout();var v=(FrameworkElement)w.Content;var bmp=new RenderTargetBitmap((int)v.ActualWidth,(int)v.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(v);
  var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));using var fs=File.Create(light?"light.png":"dark.png");enc.Save(fs);}
+ var sample=new Traffic();
+ sample.Observe(@"INFO[0000] [42 0ms] router: found process path: C:\Test\a.exe");
+ sample.Observe(@"INFO[0000] [43 0ms] outbound/vless[vpn]: outbound connection to ignored");
+ sample.Observe(@"INFO[0000] [42 0ms] outbound/vless[vpn]: outbound connection to ignored");
+ if(!sample.Rows().Single().Contains("a.exe")||sample.Rows()[0].Contains("ignored"))throw new Exception("Traffic");
+ var now=DateTime.Now;
+ var root=new Proc(1,0,"a",now);
+ if(Children(new(){root,new(2,1,"b",now),new(3,2,"c",now),new(4,1,"d",now.AddMinutes(-1))},root).Count()!=2)throw new Exception("Tree");
  var entries=new[]{new Entry("B.exe","Beta",4),new Entry("A.exe","Alpha",1)};
  if(Filter(entries,"a.EXE",0).Single().Count!=1||Filter(entries,"",3).First().Count!=4||Filter(entries,"",0).First().Count!=1)throw new Exception("Picker");
  if(!w.editor.IsEnabled||!w.boxes.IsEnabled)throw new Exception("Editor");
@@ -105,6 +113,7 @@ public partial class Client:Window{
  Box(true,s.Apps);Box(false,s.Sites);
  void Mode()=>ShowMode();
  applyRules.Click+=(_,_)=>Safe(ApplyChanges);
+ appsOnly.IsChecked=s.AppsOnly;appsOnly.Click+=(_,_)=>Safe(()=>{s.AppsOnly=appsOnly.IsChecked==true;Save();});
  full.IsChecked=s.Full;Mode();full.Click+=(_,_)=>Safe(()=>{s.Full=full.IsChecked==true;Mode();Save();});}
  void Box(bool app,Dictionary<string,bool> data){
  var panel=new DockPanel();var card=new Border{Style=(Style)Resources["glass"],Child=panel};Grid.SetColumn(card,app?0:2);boxes.Children.Add(card);
@@ -117,6 +126,7 @@ public partial class Client:Window{
  void Refresh(){
  list.Children.Clear();
  if(data.Count==0&&(app||s.PrivateSites.Count==0))list.Children.Add(new TextBlock{Text=app?"Пока нет программ":"Пока нет сайтов",HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,40,0,0),Opacity=.7});
+ if(app){AppRows(list,Refresh);return;}
  foreach(var key in data.Keys){
  var row=new DockPanel();var del=Btn("×",()=>{data.Remove(key);Save();Refresh();});del.ToolTip="Удалить";del.FontSize=19;del.Padding=new Thickness(10,3,10,5);del.Background=Brushes.Transparent;DockPanel.SetDock(del,Dock.Right);row.Children.Add(del);
  if(!app){
@@ -140,6 +150,7 @@ public partial class Client:Window{
  void Add(string k){if(!app&&s.PrivateSites.ContainsKey(k)){if(Password(this))MessageBox.Show("Уже есть в скрытых сайтах");return;}if(data.Keys.Contains(k,StringComparer.OrdinalIgnoreCase))throw new Exception("Уже есть в списке");data.Add(k,true);Save();Refresh();}
  if(app){
  var pick=Btn("＋  Файл .exe",()=>{var d=new OpenFileDialog{Filter="Программы|*.exe"};if(d.ShowDialog()==true)Add(d.FileName);});pick.Margin=new Thickness(0,0,9,0);bar.Children.Add(pick);
+ var live=Btn("Активность",Activity);live.Padding=new Thickness(9,5,9,5);live.Margin=new Thickness(7,0,0,0);DockPanel.SetDock(live,Dock.Right);bar.Children.Add(live);
  bar.Children.Add(Btn("Из запущенных",()=>Pick(Add)));}
  else{
  var input=new TextBox{IsUndoEnabled=false,Background=Brushes.Transparent,Foreground=Foreground,CaretBrush=Foreground,BorderThickness=new Thickness(0),VerticalContentAlignment=VerticalAlignment.Center,ToolTip="example.com"};input.SetResourceReference(ForegroundProperty,"ink");input.SetResourceReference(TextBox.CaretBrushProperty,"ink");
@@ -197,10 +208,11 @@ public partial class Client:Window{
         if(line.Contains(stage))return stage;
     return "unknown";
  }
- static async Task<string> ReadReason(StreamReader reader,Action ready){
+ static async Task<string> ReadReason(StreamReader reader,Action ready,Traffic traffic=null){
  string reason="Причина не указана";int priority=0;
  try{
  while(await reader.ReadLineAsync().ConfigureAwait(false) is string line){
+ traffic?.Observe(line);
  var l=line.ToLowerInvariant();
  if(l.Contains("sing-box started"))ready();
  if(!l.Contains("fatal")&&!l.Contains("error")&&!l.Contains("panic"))continue;
@@ -252,6 +264,7 @@ public partial class Client:Window{
     var clock=Stopwatch.StartNew();
     bool ready=false;
     try{
+        var session=recent=new Traffic();
         var output=ReadReason(p.StandardError,()=>{
             Dispatcher.InvokeAsync(()=>{
                 if(core!=p||ready)return;
@@ -259,7 +272,7 @@ public partial class Client:Window{
                 status.Text="Ядро запущено";
                 if(!test)Log($"Ready attempt={attempt} ms={clock.ElapsedMilliseconds}");
             });
-        });
+        },session);
         try{await p.WaitForExitAsync();}
         catch(Exception ex){
             if(core!=p)return;
@@ -291,7 +304,13 @@ public partial class Client:Window{
  generation++;pendingRetry=false;
  var p=core;core=null;
  if(p!=null){
- try{if(!p.HasExited){p.Kill();p.WaitForExit(3000);}}
+ try{if(!p.HasExited){
+ if(CoreShutdown.Interrupt(p))Log("Stop graceful");
+ else if(!p.HasExited){
+ Log("Stop forced");p.Kill();
+ if(!p.WaitForExit(3000)){core=p;status.Text="Ядро ещё работает";return;}
+ }
+ }}
  catch(InvalidOperationException){}
  catch(System.ComponentModel.Win32Exception){if(!p.HasExited){core=p;status.Text="Не удалось отключить";return;}}
  p.Dispose();}
@@ -299,10 +318,11 @@ public partial class Client:Window{
  string activeConfig;
  string ConfigNow()=>s.Config(JsonNode.Parse(File.ReadAllText(s.Profile)).AsObject());
  void ShowMode(){
+ appsOnly.IsEnabled=!s.Full;
  bool dirty=false;
  if(activeConfig!=null)try{dirty=ConfigNow()!=activeConfig;}catch{dirty=true;}
  applyRules.Visibility=dirty?Visibility.Visible:Visibility.Collapsed;
- hint.Text=dirty?"Есть изменения. При применении VPN прервётся.":s.Full?"Списки сохраняются для выборочного режима.":"Через VPN идут только включённые программы и сайты.";
+ hint.Text=dirty?"Есть изменения. При применении VPN прервётся.":s.Full?"Списки сохраняются для выборочного режима.":s.AppsOnly?"Сайты отключены. DNS через систему.":"Через VPN идут только включённые программы и сайты.";
  }
  void ApplyChanges(){
  if(core==null)return;
@@ -327,7 +347,7 @@ public partial class Client:Window{
  power.Content="Отключить";status.Text="Запуск ядра…";
  profile.Text=Path.GetFileName(s.Profile);
  activeConfig=cfg;ShowMode();
- Log($"Start 0.5.2 attempt={attempt}");
+ Log($"Start 0.6.0 attempt={attempt}");
  _=MonitorCore(proc,attempt:attempt);
  if(core!=proc)return;
  proc.StandardInput.Write(cfg);proc.StandardInput.Close();}
