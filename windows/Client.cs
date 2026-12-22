@@ -8,10 +8,12 @@ partial class Settings { public bool Light {get;set;}
  public string Profile {get;set;}="";
  public bool AppsOnly {get;set;}
  public bool Full {get;set;}
+ public bool HasRoutes()=>Full || Apps.Values.Any(v=>v) ||
+    (!AppsOnly&&(Sites.Values.Any(v=>v)||PrivateSites.Values.Any(v=>v)));
  public string Config(JsonObject vpn){
  if((string)vpn["type"]!="vless" || vpn["server"]==null || vpn["uuid"]==null)throw new Exception("Нужен объект VLESS outbound.");
  vpn["tag"]="vpn";
- bool isolated=AppsOnly&&!Full;
+ bool isolated=!Full && (AppsOnly || !(Sites.Values.Any(v=>v)||PrivateSites.Values.Any(v=>v)));
  var rules=new List<object>();
  if(!isolated){
     rules.Add(new{action="sniff"});

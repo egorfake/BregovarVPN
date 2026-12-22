@@ -46,10 +46,26 @@ internal sealed class Engine : IDisposable
     {
         using var engine=new Engine(true);
         var settings=new Settings();
+        if(settings.HasRoutes())throw new Exception("Empty routes");
+        settings.PrivateSites["example.net"]=true;
+        if(!settings.HasRoutes())throw new Exception("Hidden route");
+        settings.AppsOnly=true;
+        if(settings.HasRoutes())throw new Exception("Disabled site route");
+        settings.PrivateSites.Clear();
+        settings.AppsOnly=false;
+        using(var orphan=Process.Start(engine.Info("run"))){
+            try{
+                var job=CoreJob.Bind(orphan);
+                if(orphan.HasExited)throw new Exception("Core exited early");
+                job.Dispose();
+                if(!orphan.WaitForExit(5000))throw new Exception("Job shutdown failed");
+            }finally{if(!orphan.HasExited)orphan.Kill();}
+        }
         settings.Apps[@"C:\Windows\notepad.exe"]=true;
         settings.Sites["example.org"]=true;
         using(var idle=Process.Start(engine.Info("run"))){
             try{
+                using var job=CoreJob.Bind(idle);
                 idle.StandardInput.Write("{}");
                 idle.StandardInput.Close();
                 var line=Task.Run(async ()=>{

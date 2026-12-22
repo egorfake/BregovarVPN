@@ -12,6 +12,7 @@ public partial class Client:Window{
  Settings s=new();
  string file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BregovarVPN","settings.json");
  Process core;
+ IDisposable coreJob;
  Engine engine;
  [STAThread] static void Main(string[] args){
  if(args.Contains("--test-core")){
@@ -314,6 +315,7 @@ public partial class Client:Window{
  catch(InvalidOperationException){}
  catch(System.ComponentModel.Win32Exception){if(!p.HasExited){core=p;status.Text="Не удалось отключить";return;}}
  p.Dispose();}
+ coreJob?.Dispose();coreJob=null;
  engine?.Dispose();engine=null;connectionGuard?.Dispose();connectionGuard=null;activeConfig=null;ShowMode();power.Content="Подключить";status.Text="Отключено";}
  string activeConfig;
  string ConfigNow()=>s.Config(JsonNode.Parse(File.ReadAllText(s.Profile)).AsObject());
@@ -322,10 +324,14 @@ public partial class Client:Window{
  bool dirty=false;
  if(activeConfig!=null)try{dirty=ConfigNow()!=activeConfig;}catch{dirty=true;}
  applyRules.Visibility=dirty?Visibility.Visible:Visibility.Collapsed;
- hint.Text=dirty?"Есть изменения. При применении VPN прервётся.":s.Full?"Списки сохраняются для выборочного режима.":s.AppsOnly?"Сайты отключены. DNS через систему.":"Через VPN идут только включённые программы и сайты.";
+ hint.Text=!s.HasRoutes()?(dirty?"Нажмите «Применить» для отключения VPN.":"Нет активных правил. Туннель не запустится."):dirty?"Есть изменения. При применении VPN прервётся.":s.Full?"Списки сохраняются для выборочного режима.":s.AppsOnly?"Сайты отключены. DNS через систему.":"Через VPN идут только включённые программы и сайты.";
  }
  void ApplyChanges(){
  if(core==null)return;
+ if(!s.HasRoutes()){
+ if(MessageBox.Show(this,"Активных правил нет. Отключить VPN и вернуть обычное подключение?","BregovarVPN",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes)Stop();
+ return;
+ }
  var cfg=ConfigNow();
  if(cfg==activeConfig){ShowMode();return;}
  engine.Check(cfg);
@@ -336,6 +342,9 @@ public partial class Client:Window{
  void Connect()=>Connect(null);
  void Connect(string validated,int attempt=1){
  if(core!=null||pendingRetry){Stop();return;}
+ if(!s.HasRoutes()){
+ status.Text="Отключено";profile.Text="Нет активных правил. Туннель не запущен.";return;
+ }
  if(validated==null&&!File.Exists(s.Profile))throw new Exception("Сначала выберите JSON-профиль сервера.");
  if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))throw new Exception("Для TUN запустите программу от имени администратора.");
  var cfg=validated??ConfigNow();
@@ -344,10 +353,12 @@ public partial class Client:Window{
  engine=new Engine();
  engine.Check(cfg);
  var proc=Process.Start(engine.Info("run"));core=proc;
+ // The core waits for stdin. Bind it before handing over the VPN profile.
+ coreJob=CoreJob.Bind(proc);
  power.Content="Отключить";status.Text="Запуск ядра…";
  profile.Text=Path.GetFileName(s.Profile);
  activeConfig=cfg;ShowMode();
- Log($"Start 0.6.0 attempt={attempt}");
+ Log($"Start 0.6.1 attempt={attempt}");
  _=MonitorCore(proc,attempt:attempt);
  if(core!=proc)return;
  proc.StandardInput.Write(cfg);proc.StandardInput.Close();}
