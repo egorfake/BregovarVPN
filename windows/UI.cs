@@ -120,6 +120,11 @@ public partial class Client:Window{
  var panel=new DockPanel();var card=new Border{Style=(Style)Resources["glass"],Child=panel};Grid.SetColumn(card,app?0:2);boxes.Children.Add(card);
  void Top(FrameworkElement el){DockPanel.SetDock(el,Dock.Top);panel.Children.Add(el);}
  Top(new TextBlock{Text=app?"Программы":"Сайты",FontSize=21,FontWeight=FontWeights.SemiBold});
+ if(!app){
+    var direct=new Button{Content="Напрямую  →",Margin=new Thickness(0,6,0,2),Padding=new Thickness(10,6,10,6)};
+    void Caption()=>direct.Content=$"Напрямую  ·  {s.DirectSites.Values.Count(on=>on)}  →";
+    Caption();direct.Click+=(_,_)=>Safe(()=>{DirectDialog();Caption();});Top(direct);
+ }
  var sub=new TextBlock{Text=app?"Выберите файл или запущенный процесс":"◉ — добавить сразу под блюр",Margin=new Thickness(0,5,0,18),FontSize=13};sub.SetResourceReference(ForegroundProperty,"sub");Top(sub);
  var bar=new DockPanel{Margin=new Thickness(0,0,0,13)};Top(bar);
  var list=new StackPanel();panel.Children.Add(new ScrollViewer{Content=list,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
@@ -287,7 +292,7 @@ public partial class Client:Window{
         try{detail=await output.WaitAsync(TimeSpan.FromSeconds(1));}
         catch(Exception ex){detail="Ошибка чтения журнала: "+ex.GetType().Name;}
         if(core!=p)return;
-        string previous=activeConfig;
+        Plan previous=activeConfig;
         Stop();
         status.Text=$"Ядро остановлено ({code})";
         profile.Text=detail;
@@ -317,14 +322,14 @@ public partial class Client:Window{
  p.Dispose();}
  coreJob?.Dispose();coreJob=null;
  engine?.Dispose();engine=null;connectionGuard?.Dispose();connectionGuard=null;activeConfig=null;ShowMode();power.Content="Подключить";status.Text="Отключено";}
- string activeConfig;
- string ConfigNow()=>s.Config(JsonNode.Parse(File.ReadAllText(s.Profile)).AsObject());
+ Plan activeConfig;
+ Plan ConfigNow()=>new(s.Config(JsonNode.Parse(File.ReadAllText(s.Profile)).AsObject()),s.BypassHosts());
  void ShowMode(){
  appsOnly.IsEnabled=!s.Full;
  bool dirty=false;
  if(activeConfig!=null)try{dirty=ConfigNow()!=activeConfig;}catch{dirty=true;}
  applyRules.Visibility=dirty?Visibility.Visible:Visibility.Collapsed;
- hint.Text=!s.HasRoutes()?(dirty?"Нажмите «Применить» для отключения VPN.":"Нет активных правил. Туннель не запустится."):dirty?"Есть изменения. При применении VPN прервётся.":s.Full?"Списки сохраняются для выборочного режима.":s.AppsOnly?"Сайты отключены. DNS через систему.":"Через VPN идут только включённые программы и сайты.";
+ hint.Text=!s.HasRoutes()?(dirty?"Нажмите «Применить» для отключения VPN.":"Нет активных правил. Туннель не запустится."):dirty?"Есть изменения. При применении VPN прервётся.":s.Full?(s.DirectSites.ContainsValue(true)?"Весь трафик, кроме списка «Напрямую».":"Списки сохраняются для выборочного режима."):s.AppsOnly?"Сайты VPN отключены. Исключения действуют.":"Через VPN идут только включённые программы и сайты.";
  }
  void ApplyChanges(){
  if(core==null)return;
@@ -334,13 +339,14 @@ public partial class Client:Window{
  }
  var cfg=ConfigNow();
  if(cfg==activeConfig){ShowMode();return;}
- engine.Check(cfg);
+ var prepared=cfg.Prepare();
+ engine.Check(prepared);
  if(MessageBox.Show(this,"Для применения правил ядро перезапустится. В этот момент трафик может идти напрямую. Продолжить?","BregovarVPN",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
  Stop();
- if(core==null)Connect(cfg);
+ if(core==null)Connect(cfg,1,prepared);
  }
  void Connect()=>Connect(null);
- void Connect(string validated,int attempt=1){
+ void Connect(Plan validated,int attempt=1,string prepared=null){
  if(core!=null||pendingRetry){Stop();return;}
  if(!s.HasRoutes()){
  status.Text="Отключено";profile.Text="Нет активных правил. Туннель не запущен.";return;
@@ -348,20 +354,21 @@ public partial class Client:Window{
  if(validated==null&&!File.Exists(s.Profile))throw new Exception("Сначала выберите JSON-профиль сервера.");
  if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))throw new Exception("Для TUN запустите программу от имени администратора.");
  var cfg=validated??ConfigNow();
+ prepared??=cfg.Prepare();
  try{
  connectionGuard=ReserveAdapter(@"Local\BregovarVPN.Connection");
  engine=new Engine();
- engine.Check(cfg);
+ engine.Check(prepared);
  var proc=Process.Start(engine.Info("run"));core=proc;
  // The core waits for stdin. Bind it before handing over the VPN profile.
  coreJob=CoreJob.Bind(proc);
  power.Content="Отключить";status.Text="Запуск ядра…";
  profile.Text=Path.GetFileName(s.Profile);
  activeConfig=cfg;ShowMode();
- Log($"Start 0.6.1 attempt={attempt}");
+ Log($"Start 0.6.2 attempt={attempt}");
  _=MonitorCore(proc,attempt:attempt);
  if(core!=proc)return;
- proc.StandardInput.Write(cfg);proc.StandardInput.Close();}
+ proc.StandardInput.Write(prepared);proc.StandardInput.Close();}
  catch(Exception e){Log("Start failed: "+e.GetType().Name);Stop();throw;}
  }
 }

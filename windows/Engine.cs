@@ -92,6 +92,21 @@ internal sealed class Engine : IDisposable
                json.Contains("hijack-dns")!=(mode!=1)||json.Contains("\"strict_route\":true")!=(mode!=1))
                 throw new Exception("Mode failed");
             engine.Check(json,true);
+            settings.DirectSites["direct.example"]=true;
+            settings.OutsideTun.Add("direct.example");
+            var direct=settings.Config(outbound);
+            var rules=JsonNode.Parse(direct)["route"]["rules"].AsArray();
+            var first=rules.First(r=>r["domain_suffix"]!=null||r["process_path"]!=null);
+            if((string)first["outbound"]!="direct" || (string)first["domain_suffix"][0]!="direct.example" ||
+               settings.BypassHosts()!="direct.example") throw new Exception("Direct rule priority");
+            engine.Check(direct,true);
+            var prepared=new Plan(direct,settings.BypassHosts()).Exclude(new[]{
+                System.Net.IPAddress.Parse("192.0.2.55"),System.Net.IPAddress.Parse("2001:db8::2")});
+            if(!prepared.Contains("192.0.2.55/32")||!prepared.Contains("2001:db8::2/128"))throw new Exception("Host masks");
+            engine.Check(prepared,true);
+            settings.DirectSites["direct.example"]=false;
+            if(settings.BypassHosts()!=""||settings.Config(outbound)!=json)throw new Exception("Disabled exception");
+            settings.DirectSites.Clear();settings.OutsideTun.Clear();
         }
     }
 

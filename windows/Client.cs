@@ -5,6 +5,9 @@ using System.Security.Principal;
 partial class Settings { public bool Light {get;set;}
  public Dictionary<string,bool> Apps {get;set;}=new();
  public Dictionary<string,bool> Sites {get;set;}=new();
+ public Dictionary<string,bool> DirectSites {get;set;}=new();
+ public HashSet<string> OutsideTun {get;set;}=new();
+ public string BypassHosts()=>string.Join("\n",OutsideTun.Where(k=>DirectSites.GetValueOrDefault(k)).OrderBy(k=>k,StringComparer.Ordinal));
  public string Profile {get;set;}="";
  public bool AppsOnly {get;set;}
  public bool Full {get;set;}
@@ -15,11 +18,14 @@ partial class Settings { public bool Light {get;set;}
  vpn["tag"]="vpn";
  bool isolated=!Full && (AppsOnly || !(Sites.Values.Any(v=>v)||PrivateSites.Values.Any(v=>v)));
  var rules=new List<object>();
+ var direct=DirectSites.Where(p=>p.Value).Select(p=>p.Key).OrderBy(k=>k,StringComparer.Ordinal).ToArray();
+ if(isolated && direct.Length>0)rules.Add(new{action="sniff"});
  if(!isolated){
     rules.Add(new{action="sniff"});
     rules.Add(new{protocol="dns",action="hijack-dns"});
  }
  rules.Add(new{ip_is_private=true,outbound="direct"});
+ if(direct.Length>0)rules.Add(new{domain_suffix=direct,outbound="direct"});
  var apps=Apps.Where(i=>i.Value).Select(i=>i.Key).ToArray();
  var sites=Sites.Concat(PrivateSites).Where(i=>i.Value).Select(i=>i.Key).OrderBy(k=>k).ToArray();
  if(!Full && apps.Length>0)rules.Add(new{process_path=apps,outbound="vpn"});
